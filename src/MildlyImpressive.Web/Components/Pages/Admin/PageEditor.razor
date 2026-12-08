@@ -1,0 +1,627 @@
+@page "/admin/pages/{Id:guid}"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using System.Text.Json
+@inject PageService Pages
+@inject PageAccess Access
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+<PageTitle>@(page?.Name ?? "Page") · Mildly Impressive Links</PageTitle>
+
+@if (loading)
+{
+    <p class="adm-muted">Loading…</p>
+}
+else if (page is null)
+{
+    <div class="adm-card">
+        <h2>Page not found</h2>
+        <p>It may have been deleted, or you don't have access to it.</p>
+        <a class="adm-btn adm-btn-ghost" href="/admin">Back to pages</a>
+    </div>
+}
+else
+{
+    <div class="adm-head">
+        <div>
+            <a href="/admin" class="adm-muted adm-back">← Pages</a>
+            <h1>@(page.Name)</h1>
+        </div>
+        <div class="adm-head-actions">
+            <a class="adm-btn adm-btn-ghost" href="/@(page.Slug)" target="_blank" rel="noopener">View live ↗</a>
+            <a class="adm-btn adm-btn-ghost" href="/admin/pages/@Id/analytics">Analytics</a>
+            <button class="adm-btn adm-btn-primary" @onclick="Save" disabled="@(!Dirty || saving)">
+                @(saving ? "Saving…" : Dirty ? "Save changes" : "All changes saved")
+            </button>
+        </div>
+    </div>
+
+    @if (errors.Count > 0)
+    {
+        <div class="adm-alert adm-alert-error" role="alert">
+            @foreach (var e in errors)
+            {
+                <div>@e</div>
+            }
+            @if (conflict)
+            {
+                <button class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="DiscardAndReload">Discard my changes and reload</button>
+            }
+        </div>
+    }
+
+    <nav class="adm-tabs" role="tablist">
+        @foreach (var (key, label) in Tabs)
+        {
+            <button role="tab" aria-selected="@(tab == key)" class="@(tab == key ? "active" : "")" @onclick="() => tab = key">@label</button>
+        }
+    </nav>
+
+    <div class="adm-editor">
+        <div class="adm-editor-main">
+            @switch (tab)
+            {
+                case "content":
+                    @ContentTab
+                    break;
+                case "social":
+                    @SocialTab
+                    break;
+                case "appearance":
+                    @AppearanceTab
+                    break;
+                case "settings":
+                    @SettingsTab
+                    break;
+            }
+        </div>
+        <aside class="adm-editor-preview" aria-label="Preview">
+            <div class="adm-preview-label">Preview</div>
+            <div class="adm-phone">
+                <LinkPageView Page="page" Preview="true" />
+            </div>
+        </aside>
+    </div>
+
+    <NavigationLock ConfirmExternalNavigation="Dirty" OnBeforeInternalNavigation="ConfirmLeave" />
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private static readonly (string Key, string Label)[] Tabs =
+        [("content", "Links"), ("social", "Social icons"), ("appearance", "Appearance"), ("settings", "Settings")];
+
+    private Page? page;
+    private string snapshot = "";
+    private PageAccessLevel access;
+    private bool isSiteAdmin;
+    private bool loading = true;
+    private bool saving;
+    private bool conflict;
+    private string tab = "content";
+    private List<string> errors = [];
+    private int tzOffsetMinutes; // browser offset, as returned by Date.getTimezoneOffset()
+    private readonly HashSet<Guid> expanded = [];
+    private (Link Link, LinkCollection From)? dragLink;
+    private SocialPlatform newSocial = SocialPlatform.Instagram;
+
+    private bool Dirty => page is not null && Snapshot(page) != snapshot;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState).User;
+        access = await Access.GetAccessAsync(user, Id);
+        isSiteAdmin = await Access.IsSiteAdminAsync(user);
+        if (access != PageAccessLevel.None) await Reload();
+        loading = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                tzOffsetMinutes = await JS.InvokeAsync<int>("mildlyimpressive.tzOffset");
+            }
+            catch (JSException)
+            {
+            }
+        }
+    }
+
+    private async Task Reload()
+    {
+        page = await Pages.LoadAsync(Id);
+        if (page is not null) snapshot = Snapshot(page);
+        conflict = false;
+    }
+
+    private async Task Save()
+    {
+        if (page is null) return;
+        errors = [];
+        saving = true;
+        try
+        {
+            // Re-check: membership may have changed since the editor was opened.
+            var user = (await AuthState).User;
+            if (await Access.GetAccessAsync(user, Id) == PageAccessLevel.None)
+            {
+                errors = ["You no longer have access to this page."];
+                return;
+            }
+            isSiteAdmin = await Access.IsSiteAdminAsync(user);
+            await Pages.SaveContentAsync(page, isSiteAdmin);
+            await Reload();
+        }
+        catch (PageValidationException ex)
+        {
+            errors = ex.Errors.ToList();
+        }
+        catch (PageConflictException ex)
+        {
+            errors = [ex.Message];
+            conflict = true;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task DiscardAndReload()
+    {
+        errors = [];
+        await Reload();
+    }
+
+    private async Task ConfirmLeave(LocationChangingContext ctx)
+    {
+        if (!Dirty) return;
+        var leave = await JS.InvokeAsync<bool>("confirm", "You have unsaved changes. Leave without saving?");
+        if (!leave) ctx.PreventNavigation();
+    }
+
+    // Serialize only the editable graph (no back-references) to detect unsaved changes.
+    private static string Snapshot(Page p) => JsonSerializer.Serialize(new
+    {
+        p.Name, p.Title, p.Bio, p.AvatarMediaId, p.HeaderMediaId, p.MetaTitle, p.MetaDescription,
+        p.OgImageMediaId, p.FaviconMediaId, p.IsPublished, p.Theme,
+        Collections = p.Collections.Select(c => new
+        {
+            c.Id, c.Title, c.Description, c.IsVisible, c.IsCollapsible,
+            Links = c.Links.Select(l => new { l.Id, l.Title, l.Url, l.Subtitle, l.ThumbnailMediaId, l.IsEnabled, l.StartsAt, l.EndsAt }),
+        }),
+        Socials = p.SocialLinks.Select(s => new { s.Id, s.Platform, s.Url }),
+    });
+
+    // ---------- Collections & links ----------
+
+    private void AddCollection() =>
+        page!.Collections.Add(new LinkCollection { PageId = page.Id, Title = "New collection" });
+
+    private async Task RemoveCollection(LinkCollection c)
+    {
+        if (c.Links.Count > 0 && !await JS.InvokeAsync<bool>("confirm", $"Delete \"{c.Title}\" and its {c.Links.Count} link(s)?")) return;
+        page!.Collections.Remove(c);
+    }
+
+    private static void Move<T>(List<T> list, T item, int delta)
+    {
+        var i = list.IndexOf(item);
+        var j = i + delta;
+        if (i < 0 || j < 0 || j >= list.Count) return;
+        (list[i], list[j]) = (list[j], list[i]);
+    }
+
+    private void AddLink(LinkCollection c)
+    {
+        var link = new Link { CollectionId = c.Id, Title = "", Url = "" };
+        c.Links.Add(link);
+        expanded.Add(link.Id);
+    }
+
+    private void ToggleExpanded(Guid id)
+    {
+        if (!expanded.Remove(id)) expanded.Add(id);
+    }
+
+    private void DropOnLink(LinkCollection target, Link before)
+    {
+        if (dragLink is not { } d || d.Link == before) return;
+        d.From.Links.Remove(d.Link);
+        var idx = target.Links.IndexOf(before);
+        target.Links.Insert(idx < 0 ? target.Links.Count : idx, d.Link);
+        d.Link.CollectionId = target.Id;
+        dragLink = null;
+    }
+
+    private void DropOnCollection(LinkCollection target)
+    {
+        if (dragLink is not { } d) return;
+        d.From.Links.Remove(d.Link);
+        target.Links.Add(d.Link);
+        d.Link.CollectionId = target.Id;
+        dragLink = null;
+    }
+
+    // datetime-local has no timezone; convert using the browser's offset.
+    private DateTime? ToLocal(DateTimeOffset? v) => v?.UtcDateTime.AddMinutes(-tzOffsetMinutes);
+    private DateTimeOffset? FromLocal(DateTime? v) =>
+        v is null ? null : new DateTimeOffset(DateTime.SpecifyKind(v.Value, DateTimeKind.Unspecified).AddMinutes(tzOffsetMinutes), TimeSpan.Zero);
+
+    // ---------- Social ----------
+
+    private void AddSocial() =>
+        page!.SocialLinks.Add(new SocialLink { PageId = page.Id, Platform = newSocial, Url = "" });
+
+    // ---------- Tabs ----------
+
+    private RenderFragment ContentTab => __builder =>
+    {
+        <section class="adm-card">
+            <h2>Profile</h2>
+            <div class="adm-form">
+                <label>Title
+                    <input @bind="page!.Title" @bind:event="oninput" maxlength="200" />
+                </label>
+                <label>Bio
+                    <textarea @bind="page.Bio" @bind:event="oninput" rows="3" maxlength="2000"></textarea>
+                </label>
+                <div class="adm-row">
+                    <MediaField PageId="page.Id" Label="Avatar" Round="true" Value="page.AvatarMediaId" ValueChanged="v => page.AvatarMediaId = v" />
+                    <MediaField PageId="page.Id" Label="Header image" Value="page.HeaderMediaId" ValueChanged="v => page.HeaderMediaId = v" />
+                </div>
+            </div>
+        </section>
+
+        @foreach (var c in page.Collections)
+        {
+            <section class="adm-card adm-collection" @key="c.Id">
+                <div class="adm-collection-head">
+                    <input class="adm-collection-title" @bind="c.Title" @bind:event="oninput" placeholder="Collection title" maxlength="200" aria-label="Collection title" />
+                    <div class="adm-icon-btns">
+                        <button type="button" title="Move up" @onclick="() => Move(page.Collections, c, -1)">↑</button>
+                        <button type="button" title="Move down" @onclick="() => Move(page.Collections, c, 1)">↓</button>
+                        <button type="button" title="Delete collection" class="adm-danger" @onclick="() => RemoveCollection(c)">✕</button>
+                    </div>
+                </div>
+                <input class="adm-collection-desc" @bind="c.Description" @bind:event="oninput" placeholder="Optional description" maxlength="1000" />
+                <div class="adm-inline-opts">
+                    <label class="adm-check"><input type="checkbox" @bind="c.IsVisible" /> Visible</label>
+                    <label class="adm-check"><input type="checkbox" @bind="c.IsCollapsible" /> Collapsible</label>
+                </div>
+
+                <ul class="adm-links" @ondragover:preventDefault @ondrop="() => DropOnCollection(c)">
+                    @foreach (var l in c.Links)
+                    {
+                        var isOpen = expanded.Contains(l.Id);
+                        <li class="adm-link @(l.IsEnabled ? "" : "adm-off") @(dragLink?.Link == l ? "adm-dragging" : "")" @key="l.Id"
+                            draggable="true"
+                            @ondragstart="() => dragLink = (l, c)"
+                            @ondragend="() => dragLink = null"
+                            @ondragover:preventDefault
+                            @ondrop="() => DropOnLink(c, l)" @ondrop:stopPropagation>
+                            <span class="adm-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+                            <div class="adm-link-fields">
+                                <input @bind="l.Title" @bind:event="oninput" placeholder="Title" maxlength="200" aria-label="Link title" />
+                                <input @bind="l.Url" @bind:event="oninput" placeholder="https://…" class="adm-mono" maxlength="2048" aria-label="Link URL" />
+                                @if (isOpen)
+                                {
+                                    <div class="adm-link-more">
+                                        <label>Subtitle
+                                            <input @bind="l.Subtitle" @bind:event="oninput" maxlength="300" />
+                                        </label>
+                                        <MediaField PageId="page.Id" Label="Thumbnail" Value="l.ThumbnailMediaId" ValueChanged="v => l.ThumbnailMediaId = v" />
+                                        <div class="adm-row">
+                                            <label>Show from <span class="adm-muted">(your local time)</span>
+                                                <input type="datetime-local" @bind:get="ToLocal(l.StartsAt)" @bind:set="v => l.StartsAt = FromLocal(v)" />
+                                            </label>
+                                            <label>Hide after
+                                                <input type="datetime-local" @bind:get="ToLocal(l.EndsAt)" @bind:set="v => l.EndsAt = FromLocal(v)" />
+                                            </label>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                            <div class="adm-link-actions">
+                                <label class="adm-switch" title="@(l.IsEnabled ? "Shown" : "Hidden")">
+                                    <input type="checkbox" @bind="l.IsEnabled" aria-label="Enabled" /><span></span>
+                                </label>
+                                <div class="adm-icon-btns">
+                                    <button type="button" title="More options" @onclick="() => ToggleExpanded(l.Id)">@(isOpen ? "▴" : "▾")</button>
+                                    <button type="button" title="Move up" @onclick="() => Move(c.Links, l, -1)">↑</button>
+                                    <button type="button" title="Move down" @onclick="() => Move(c.Links, l, 1)">↓</button>
+                                    <button type="button" title="Delete link" class="adm-danger" @onclick="() => c.Links.Remove(l)">✕</button>
+                                </div>
+                            </div>
+                        </li>
+                    }
+                    @if (c.Links.Count == 0)
+                    {
+                        <li class="adm-link-empty">No links yet. Add one, or drag a link here.</li>
+                    }
+                </ul>
+                <button type="button" class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="() => AddLink(c)">+ Add link</button>
+            </section>
+        }
+
+        <button type="button" class="adm-btn adm-btn-ghost" @onclick="AddCollection">+ Add collection</button>
+    };
+
+    private RenderFragment SocialTab => __builder =>
+    {
+        <section class="adm-card">
+            <h2>Social icons</h2>
+            <p class="adm-muted">These appear as a row of icons. Placement and colors are under Appearance.</p>
+            <ul class="adm-socials">
+                @foreach (var s in page!.SocialLinks)
+                {
+                    var info = SocialPlatforms.Get(s.Platform);
+                    <li @key="s.Id">
+                        <select @bind="s.Platform" aria-label="Platform">
+                            @foreach (var p in SocialPlatforms.All)
+                            {
+                                <option value="@p.Platform">@p.DisplayName</option>
+                            }
+                        </select>
+                        <input @bind="s.Url" @bind:event="oninput" placeholder="@info.Placeholder" class="adm-mono" aria-label="@info.DisplayName URL" />
+                        <div class="adm-icon-btns">
+                            <button type="button" title="Move up" @onclick="() => Move(page.SocialLinks, s, -1)">↑</button>
+                            <button type="button" title="Move down" @onclick="() => Move(page.SocialLinks, s, 1)">↓</button>
+                            <button type="button" title="Remove" class="adm-danger" @onclick="() => page.SocialLinks.Remove(s)">✕</button>
+                        </div>
+                    </li>
+                }
+            </ul>
+            <div class="adm-add-social">
+                <select @bind="newSocial" aria-label="Platform to add">
+                    @foreach (var p in SocialPlatforms.All)
+                    {
+                        <option value="@p.Platform">@p.DisplayName</option>
+                    }
+                </select>
+                <button type="button" class="adm-btn adm-btn-ghost" @onclick="AddSocial">+ Add icon</button>
+            </div>
+        </section>
+    };
+
+    private RenderFragment AppearanceTab => __builder =>
+    {
+        var t = page!.Theme;
+        <section class="adm-card">
+            <h2>Presets</h2>
+            <div class="adm-presets">
+                @foreach (var preset in ThemePresets.All)
+                {
+                    <button type="button" class="adm-preset" @onclick="() => preset.Apply(t)">
+                        <span class="adm-preset-swatch" style="background:@preset.Swatch"></span>
+                        @preset.Name
+                    </button>
+                }
+            </div>
+        </section>
+
+        <section class="adm-card">
+            <h2>Background</h2>
+            <div class="adm-form">
+                <div class="adm-segmented">
+                    @foreach (var bt in Enum.GetValues<BackgroundType>())
+                    {
+                        <button type="button" class="@(t.BackgroundType == bt ? "active" : "")" @onclick="() => t.BackgroundType = bt">@bt</button>
+                    }
+                </div>
+                @if (t.BackgroundType == BackgroundType.Solid)
+                {
+                    <ColorField Label="Color" @bind-Value="t.BackgroundColor" />
+                }
+                else if (t.BackgroundType == BackgroundType.Gradient)
+                {
+                    <div class="adm-row">
+                        <ColorField Label="From" @bind-Value="t.GradientFrom" />
+                        <ColorField Label="To" @bind-Value="t.GradientTo" />
+                    </div>
+                    <label>Angle: @t.GradientAngle°
+                        <input type="range" min="0" max="360" step="5" @bind="t.GradientAngle" @bind:event="oninput" />
+                    </label>
+                }
+                else
+                {
+                    <MediaField PageId="page.Id" Label="Background image" Value="t.BackgroundImageMediaId" ValueChanged="v => t.BackgroundImageMediaId = v" />
+                    <ColorField Label="Fallback color" @bind-Value="t.BackgroundColor" />
+                    <label>Blur: @t.BackgroundBlur px
+                        <input type="range" min="0" max="30" @bind="t.BackgroundBlur" @bind:event="oninput" />
+                    </label>
+                }
+                @if (t.BackgroundType != BackgroundType.Solid)
+                {
+                    <div class="adm-row">
+                        <ColorField Label="Overlay color" @bind-Value="t.BackgroundOverlayColor" />
+                        <label>Overlay opacity: @t.BackgroundOverlayOpacity%
+                            <input type="range" min="0" max="100" step="5" @bind="t.BackgroundOverlayOpacity" @bind:event="oninput" />
+                        </label>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="adm-card">
+            <h2>Header &amp; avatar</h2>
+            <div class="adm-form">
+                <label>Header height: @t.HeaderHeight px
+                    <input type="range" min="60" max="400" step="10" @bind="t.HeaderHeight" @bind:event="oninput" />
+                </label>
+                <label class="adm-check"><input type="checkbox" @bind="t.HeaderFullWidth" /> Full-width header</label>
+                <div class="adm-segmented">
+                    @foreach (var s in Enum.GetValues<AvatarShape>())
+                    {
+                        <button type="button" class="@(t.AvatarShape == s ? "active" : "")" @onclick="() => t.AvatarShape = s">@s</button>
+                    }
+                </div>
+                <div class="adm-row">
+                    <label>Avatar size: @t.AvatarSize px
+                        <input type="range" min="48" max="200" step="4" @bind="t.AvatarSize" @bind:event="oninput" />
+                    </label>
+                    <ColorField Label="Avatar border" @bind-Value="t.AvatarBorderColor" />
+                </div>
+            </div>
+        </section>
+
+        <section class="adm-card">
+            <h2>Text</h2>
+            <div class="adm-form">
+                <div class="adm-row">
+                    <label>Heading font
+                        <select @bind="t.HeadingFont">
+                            @foreach (var f in FontCatalog.All)
+                            {
+                                <option value="@f.Name">@f.Name</option>
+                            }
+                        </select>
+                    </label>
+                    <label>Body font
+                        <select @bind="t.BodyFont">
+                            @foreach (var f in FontCatalog.All)
+                            {
+                                <option value="@f.Name">@f.Name</option>
+                            }
+                        </select>
+                    </label>
+                </div>
+                <div class="adm-row">
+                    <label>Base size: @t.BaseFontSize px
+                        <input type="range" min="12" max="22" @bind="t.BaseFontSize" @bind:event="oninput" />
+                    </label>
+                    <div class="adm-segmented">
+                        @foreach (var a in Enum.GetValues<TextAlignment>())
+                        {
+                            <button type="button" class="@(t.TextAlign == a ? "active" : "")" @onclick="() => t.TextAlign = a">@a</button>
+                        }
+                    </div>
+                </div>
+                <div class="adm-row">
+                    <ColorField Label="Title" @bind-Value="t.TitleColor" />
+                    <ColorField Label="Bio" @bind-Value="t.BioColor" />
+                </div>
+                <div class="adm-row">
+                    <ColorField Label="Collection titles" @bind-Value="t.CollectionTitleColor" />
+                    <ColorField Label="Footer" @bind-Value="t.FooterColor" />
+                </div>
+            </div>
+        </section>
+
+        <section class="adm-card">
+            <h2>Buttons</h2>
+            <div class="adm-form">
+                <div class="adm-segmented">
+                    @foreach (var bs in Enum.GetValues<ButtonStyle>())
+                    {
+                        <button type="button" class="@(t.ButtonStyle == bs ? "active" : "")" @onclick="() => t.ButtonStyle = bs">@ButtonStyleName(bs)</button>
+                    }
+                </div>
+                <label>Corner radius: @t.ButtonRadius px
+                    <input type="range" min="0" max="40" @bind="t.ButtonRadius" @bind:event="oninput" />
+                </label>
+                <div class="adm-row">
+                    <ColorField Label="Background" @bind-Value="t.ButtonColor" />
+                    <ColorField Label="Text" @bind-Value="t.ButtonTextColor" />
+                </div>
+                <div class="adm-row">
+                    <ColorField Label="Hover" @bind-Value="t.ButtonHoverColor" />
+                    <ColorField Label="Border" @bind-Value="t.ButtonBorderColor" />
+                </div>
+                @if (t.ButtonStyle is ButtonStyle.SoftShadow or ButtonStyle.HardShadow)
+                {
+                    <ColorField Label="Shadow" @bind-Value="t.ButtonShadowColor" />
+                }
+            </div>
+        </section>
+
+        <section class="adm-card">
+            <h2>Social icons</h2>
+            <div class="adm-form">
+                <div class="adm-row">
+                    <div class="adm-segmented">
+                        @foreach (var sp in Enum.GetValues<SocialPlacement>())
+                        {
+                            <button type="button" class="@(t.SocialPlacement == sp ? "active" : "")" @onclick="() => t.SocialPlacement = sp">@sp</button>
+                        }
+                    </div>
+                    <div class="adm-segmented">
+                        <button type="button" class="@(t.SocialColorMode == SocialColorMode.Custom ? "active" : "")" @onclick="() => t.SocialColorMode = SocialColorMode.Custom">One color</button>
+                        <button type="button" class="@(t.SocialColorMode == SocialColorMode.Brand ? "active" : "")" @onclick="() => t.SocialColorMode = SocialColorMode.Brand">Brand colors</button>
+                    </div>
+                </div>
+                <div class="adm-row">
+                    @if (t.SocialColorMode == SocialColorMode.Custom)
+                    {
+                        <ColorField Label="Icon color" @bind-Value="t.SocialColor" />
+                    }
+                    <label>Icon size: @t.SocialSize px
+                        <input type="range" min="16" max="48" step="2" @bind="t.SocialSize" @bind:event="oninput" />
+                    </label>
+                </div>
+            </div>
+        </section>
+
+        <section class="adm-card">
+            <h2>Layout</h2>
+            <div class="adm-form">
+                <label>Content width: @t.ContentWidth px
+                    <input type="range" min="360" max="960" step="20" @bind="t.ContentWidth" @bind:event="oninput" />
+                </label>
+                <label class="adm-check"><input type="checkbox" @bind="t.ShowBranding" /> Show footer</label>
+                @if (isSiteAdmin)
+                {
+                    <label>Custom CSS <span class="adm-muted">(site admins only; applied to the live page, not the preview)</span>
+                        <textarea @bind="t.CustomCss" rows="6" class="adm-mono" spellcheck="false" placeholder=".lp-btn { letter-spacing: .02em; }"></textarea>
+                    </label>
+                }
+            </div>
+        </section>
+    };
+
+    private static string ButtonStyleName(ButtonStyle s) => s switch
+    {
+        ButtonStyle.SoftShadow => "Soft shadow",
+        ButtonStyle.HardShadow => "Hard shadow",
+        _ => s.ToString(),
+    };
+
+    private RenderFragment SettingsTab => __builder =>
+    {
+        <section class="adm-card">
+            <h2>Page</h2>
+            <div class="adm-form">
+                <label>Name <span class="adm-muted">(only shown in the admin)</span>
+                    <input @bind="page!.Name" @bind:event="oninput" maxlength="200" />
+                </label>
+                <label class="adm-check"><input type="checkbox" @bind="page.IsPublished" /> Published (visible to visitors)</label>
+            </div>
+        </section>
+
+        <section class="adm-card">
+            <h2>Sharing &amp; search</h2>
+            <div class="adm-form">
+                <label>Browser / share title <span class="adm-muted">(defaults to the page title)</span>
+                    <input @bind="page.MetaTitle" @bind:event="oninput" maxlength="200" />
+                </label>
+                <label>Description <span class="adm-muted">(defaults to the bio)</span>
+                    <textarea @bind="page.MetaDescription" @bind:event="oninput" rows="2" maxlength="500"></textarea>
+                </label>
+                <div class="adm-row">
+                    <MediaField PageId="page.Id" Label="Share image" Value="page.OgImageMediaId" ValueChanged="v => page.OgImageMediaId = v" />
+                    <MediaField PageId="page.Id" Label="Favicon" Value="page.FaviconMediaId" ValueChanged="v => page.FaviconMediaId = v" />
+                </div>
+            </div>
+        </section>
+
+        <p class="adm-muted">Changes above are saved with "Save changes". The address and people below save immediately.</p>
+
+        <PageSettings PageId="page.Id" PageName="@(page.Name)" CanManage="access == PageAccessLevel.Owner" Slug="@(page.Slug)" OnSlugChanged="s => page!.Slug = s" />
+    };
+}

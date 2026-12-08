@@ -1,0 +1,49 @@
+@page
+@model LoginModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+
+<h1>Sign in</h1>
+
+@if (!string.IsNullOrEmpty(Model.ErrorMessage))
+{
+    <div class="adm-alert adm-alert-error">@Model.ErrorMessage</div>
+}
+
+@if (Model.LocalEnabled)
+{
+    <form method="post" asp-route-returnUrl="@Model.ReturnUrl" class="adm-form">
+        <div asp-validation-summary="ModelOnly" class="adm-alert adm-alert-error"></div>
+        <label>Email
+            <input asp-for="Input.Email" type="email" autocomplete="username" required autofocus />
+        </label>
+        <label>Password
+            <input asp-for="Input.Password" type="password" autocomplete="current-password" required />
+        </label>
+        <label class="adm-check">
+            <input asp-for="Input.RememberMe" type="checkbox" /> Keep me signed in
+        </label>
+        <button type="submit" class="adm-btn adm-btn-primary">Sign in</button>
+    </form>
+}
+
+@if (Model.ExternalLogins.Count > 0)
+{
+    @if (Model.LocalEnabled)
+    {
+        <div class="acc-divider"><span>or</span></div>
+    }
+    <partial name="_ExternalButtons" model="(Model.ExternalLogins, Model.ReturnUrl)" />
+}
+
+<p class="acc-links">
+    @if (Model.CanReset)
+    {
+        <a asp-page="./ForgotPassword">Forgot password?</a>
+    }
+    @if (Model.CanRegister)
+    {
+        <a asp-page="./Register" asp-route-returnUrl="@Model.ReturnUrl">Create an account</a>
+    }
+</p>

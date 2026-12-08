@@ -1,0 +1,32 @@
+<label class="adm-color">
+    <span>@Label</span>
+    <span class="adm-color-inputs">
+        <input type="color" value="@PickerValue" @oninput="OnPicked" aria-label="@Label" />
+        <input type="text" value="@Value" @onchange="OnTyped" maxlength="9" spellcheck="false" class="adm-mono" />
+    </span>
+</label>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string Value { get; set; } = "#000000";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    // <input type=color> only understands #rrggbb.
+    private string PickerValue => Value is { Length: 7 } ? Value : Value is { Length: 9 } ? Value[..7] : "#000000";
+
+    private Task OnPicked(ChangeEventArgs e) => Set(e.Value?.ToString());
+
+    private Task OnTyped(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString()?.Trim() ?? "";
+        if (!v.StartsWith('#')) v = "#" + v;
+        return Set(v);
+    }
+
+    private async Task Set(string? v)
+    {
+        if (v is null || ThemeCss.Color(v, "") == "") return; // ignore invalid input
+        Value = v;
+        await ValueChanged.InvokeAsync(v);
+    }
+}

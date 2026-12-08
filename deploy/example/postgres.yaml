@@ -1,0 +1,76 @@
+# A single PostgreSQL 17 instance for the app. To use an external database instead, remove this file
+# from kustomization.yaml and point ConnectionStrings__Default in app.yaml at your own server.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mildly-impressive-postgres
+  labels: &labels
+    app.kubernetes.io/name: mildly-impressive
+    app.kubernetes.io/component: postgres
+spec:
+  serviceName: mildly-impressive-postgres
+  replicas: 1
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:17
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          envFrom:
+            - secretRef:
+                name: mildly-impressive-db
+          livenessProbe: &probe
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe: *probe
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # storageClassName: longhorn
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mildly-impressive-postgres
+  labels:
+    app.kubernetes.io/name: mildly-impressive
+    app.kubernetes.io/component: postgres
+spec:
+  selector:
+    app.kubernetes.io/name: mildly-impressive
+    app.kubernetes.io/component: postgres
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }

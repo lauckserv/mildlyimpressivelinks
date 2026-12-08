@@ -1,0 +1,32 @@
+@inherits LayoutComponentBase
+
+<div class="adm-shell">
+    <header class="adm-top">
+        <a href="/admin" class="adm-brand">Mildly Impressive Links</a>
+        <AuthorizeView>
+            <Authorized>
+                <nav class="adm-nav">
+                    <NavLink href="/admin" Match="NavLinkMatch.All">Pages</NavLink>
+                    <AuthorizeView Policy="@AuthSetup.SiteAdminPolicy" Context="adminCtx">
+                        <NavLink href="/admin/users">Users</NavLink>
+                    </AuthorizeView>
+                </nav>
+                <div class="adm-user">
+                    <a href="/account/manage" title="Account settings">@(context.User.FindFirst("display_name")?.Value ?? context.User.Identity?.Name)</a>
+                    <form method="post" action="/account/logout">
+                        <AntiforgeryToken />
+                        <button type="submit" class="adm-btn adm-btn-ghost adm-btn-sm">Sign out</button>
+                    </form>
+                </div>
+            </Authorized>
+        </AuthorizeView>
+    </header>
+    <main class="adm-main">
+        @Body
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong. <a href="" class="reload">Reload</a>
+    <span class="dismiss">✕</span>
+</div>

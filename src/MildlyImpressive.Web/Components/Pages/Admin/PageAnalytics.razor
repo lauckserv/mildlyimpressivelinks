@@ -1,0 +1,181 @@
+@page "/admin/pages/{Id:guid}/analytics"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using System.Globalization
+@inject PageAccess Access
+@inject PageService Pages
+@inject MetricsQueryService MetricsQuery
+
+<PageTitle>Analytics · Mildly Impressive Links</PageTitle>
+
+@if (!allowed)
+{
+    <div class="adm-card"><p>Page not found, or you don't have access to it.</p></div>
+}
+else
+{
+    <div class="adm-head">
+        <div>
+            <a href="/admin/pages/@Id" class="adm-muted adm-back">← @pageName</a>
+            <h1>Analytics</h1>
+        </div>
+        <div class="adm-segmented" role="group" aria-label="Date range">
+            @foreach (var d in Ranges)
+            {
+                <button type="button" class="@(days == d ? "active" : "")" @onclick="() => SetRange(d)">@(d == 1 ? "Today" : $"{d} days")</button>
+            }
+        </div>
+    </div>
+
+    @if (m is null)
+    {
+        <p class="adm-muted">Loading…</p>
+    }
+    else
+    {
+        <div class="adm-kpis">
+            <div class="adm-card adm-kpi"><span>Views</span><b>@m.Views.ToString("N0")</b></div>
+            <div class="adm-card adm-kpi"><span>Unique visitors</span><b>@m.Uniques.ToString("N0")</b><small>summed per day</small></div>
+            <div class="adm-card adm-kpi"><span>Link clicks</span><b>@m.Clicks.ToString("N0")</b></div>
+            <div class="adm-card adm-kpi"><span>Click-through rate</span><b>@m.ClickThroughRate.ToString("P1")</b></div>
+        </div>
+
+        <section class="adm-card">
+            <div class="adm-card-head">
+                <h2>@SeriesName per day</h2>
+                <div class="adm-segmented adm-segmented-sm" role="group" aria-label="Measure">
+                    @foreach (var s in new[] { "Views", "Unique visitors", "Clicks" })
+                    {
+                        <button type="button" class="@(series == s ? "active" : "")" @onclick="() => series = s">@s</button>
+                    }
+                </div>
+            </div>
+            <DailyChart Points="ChartPoints" Unit="@SeriesName.ToLowerInvariant()" AriaLabel="@($"{SeriesName} per day")" />
+            <details class="adm-table-toggle">
+                <summary>Show as table</summary>
+                <table class="adm-table">
+                    <thead><tr><th>Date (UTC)</th><th>Views</th><th>Unique</th><th>Clicks</th></tr></thead>
+                    <tbody>
+                        @foreach (var d in m.Daily.Reverse())
+                        {
+                            <tr><td>@d.Date.ToString("yyyy-MM-dd")</td><td>@d.Views</td><td>@d.Uniques</td><td>@d.Clicks</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </details>
+        </section>
+
+        <section class="adm-card">
+            <h2>Clicks by link</h2>
+            @if (m.Links.Count == 0)
+            {
+                <p class="adm-muted">No clicks in this period.</p>
+            }
+            else
+            {
+                var maxClicks = m.Links.Max(l => l.Clicks);
+                <table class="adm-table adm-bars">
+                    <thead><tr><th>Link</th><th>Group</th><th class="num">Clicks</th><th class="num">Unique</th><th class="num">CTR</th></tr></thead>
+                    <tbody>
+                        @foreach (var l in m.Links)
+                        {
+                            <tr>
+                                <td>
+                                    <span class="adm-bar-label">@l.Label</span>
+                                    <span class="adm-bar" style="width:@Pct(l.Clicks, maxClicks)"></span>
+                                </td>
+                                <td class="adm-muted">@l.Group</td>
+                                <td class="num">@l.Clicks.ToString("N0")</td>
+                                <td class="num">@l.UniqueClicks.ToString("N0")</td>
+                                <td class="num">@(m.Views == 0 ? "–" : ((double)l.Clicks / m.Views).ToString("P1"))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <div class="adm-grid adm-grid-2">
+            @Breakdown("Top referrers", m.Referrers)
+            @Breakdown("Devices", m.Devices)
+            @Breakdown("Browsers", m.Browsers)
+            @if (m.Countries.Count > 0)
+            {
+                @Breakdown("Countries", m.Countries)
+            }
+        </div>
+        <p class="adm-muted adm-small">
+            Totals update every few minutes. Visitors are counted with an anonymous daily hash; IP addresses are never stored.
+            Known bots and link-preview crawlers are excluded.
+        </p>
+    }
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private static readonly int[] Ranges = [1, 7, 30, 90];
+    private bool allowed;
+    private string pageName = "";
+    private int days = 30;
+    private string series = "Views";
+    private PageMetrics? m;
+
+    private string SeriesName => series;
+
+    private IReadOnlyList<DailyChart.ChartPoint> ChartPoints => m!.Daily
+        .Select(d => new DailyChart.ChartPoint(
+            d.Date.ToString("MMM d", CultureInfo.InvariantCulture),
+            series switch { "Unique visitors" => d.Uniques, "Clicks" => d.Clicks, _ => d.Views }))
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        allowed = await Access.GetAccessAsync((await AuthState).User, Id) != PageAccessLevel.None;
+        if (!allowed) return;
+        pageName = (await Pages.LoadAsync(Id))?.Name ?? "Page";
+        await LoadAsync();
+    }
+
+    private async Task SetRange(int d)
+    {
+        days = d;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var to = DateOnly.FromDateTime(DateTime.UtcNow);
+        m = await MetricsQuery.GetAsync(Id, to.AddDays(-(days - 1)), to);
+    }
+
+    private static string Pct(int v, int max) =>
+        (max == 0 ? 0 : 100.0 * v / max).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private static RenderFragment Breakdown(string title, IReadOnlyList<CountRow> rows) => __builder =>
+    {
+        <section class="adm-card">
+            <h2>@title</h2>
+            @if (rows.Count == 0)
+            {
+                <p class="adm-muted">No data yet.</p>
+            }
+            else
+            {
+                var max = rows.Max(r => r.Count);
+                <table class="adm-table adm-bars">
+                    <tbody>
+                        @foreach (var r in rows)
+                        {
+                            <tr>
+                                <td><span class="adm-bar-label">@r.Label</span><span class="adm-bar" style="width:@Pct(r.Count, max)"></span></td>
+                                <td class="num">@r.Count.ToString("N0")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+    };
+}

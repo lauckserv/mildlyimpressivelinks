@@ -1,0 +1,70 @@
+# Optional: a nightly pg_dump of the bundled database to its own volume, keeping 14 days.
+# Enable it by adding this file to resources in kustomization.yaml.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mildly-impressive-backup
+  labels:
+    app.kubernetes.io/name: mildly-impressive
+    app.kubernetes.io/component: backup
+spec:
+  schedule: "30 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: mildly-impressive
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: docker.io/library/postgres:17
+              command: ["sh", "-c"]
+              args:
+                - >-
+                  pg_dump -h mildly-impressive-postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc
+                  -f "/backups/mildlyimpressive-$(date +%Y%m%d-%H%M%S).dump" &&
+                  find /backups -name 'mildlyimpressive-*.dump' -mtime +14 -delete
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: mildly-impressive-db, key: POSTGRES_PASSWORD }
+              envFrom:
+                - secretRef:
+                    name: mildly-impressive-db
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: backups, mountPath: /backups }
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: mildly-impressive-backups
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mildly-impressive-backups
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  # storageClassName: longhorn
+  resources:
+    requests:
+      storage: 10Gi

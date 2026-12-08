@@ -1,0 +1,207 @@
+@page "/admin/users"
+@attribute [Authorize(Policy = AuthSetup.SiteAdminPolicy)]
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@inject IServiceScopeFactory ScopeFactory
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject PageAccess Access
+@inject InviteService Invites
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject Microsoft.Extensions.Options.IOptionsMonitor<MildlyImpressive.Web.Options.AppOptions> AppOptions
+
+<PageTitle>Users · Mildly Impressive Links</PageTitle>
+
+<div class="adm-head"><h1>Users</h1></div>
+
+@if (message is not null)
+{
+    <div class="adm-alert @(messageIsError ? "adm-alert-error" : "adm-alert-ok")">
+        @message
+        @if (copyValue is not null)
+        {
+            <div class="adm-copy">
+                <input readonly value="@copyValue" class="adm-mono" aria-label="Link" />
+                <button class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="() => Copy(copyValue)">Copy</button>
+            </div>
+        }
+    </div>
+}
+
+<section class="adm-card">
+    <table class="adm-table">
+        <thead>
+            <tr><th>User</th><th>Pages</th><th>Sign-in</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var u in users)
+            {
+                var isSelf = u.Id == selfId;
+                <tr @key="u.Id">
+                    <td>
+                        <div>@(u.DisplayName ?? u.Email)</div>
+                        <div class="adm-muted adm-small">@u.Email</div>
+                    </td>
+                    <td>@u.PageCount</td>
+                    <td class="adm-small">@string.Join(", ", u.Logins.Prepend(u.HasPassword ? "Password" : null).Where(x => x is not null))</td>
+                    <td>
+                        @if (u.IsSiteAdmin)
+                        {
+                            <span class="adm-badge">Site admin</span>
+                        }
+                        @if (u.LockedOut)
+                        {
+                            <span class="adm-badge adm-badge-warn">Locked</span>
+                        }
+                    </td>
+                    <td class="adm-list-actions">
+                        @if (!isSelf)
+                        {
+                            <button class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="() => ToggleAdmin(u)">@(u.IsSiteAdmin ? "Remove admin" : "Make admin")</button>
+                            <button class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="() => ToggleLock(u)">@(u.LockedOut ? "Unlock" : "Lock")</button>
+                        }
+                        <button class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="() => ResetLink(u)">Reset link</button>
+                        @if (!isSelf)
+                        {
+                            <button class="adm-btn adm-btn-ghost adm-btn-sm adm-danger" @onclick="() => Delete(u)">Delete</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</section>
+
+<section class="adm-card">
+    <h2>Invite a user</h2>
+    <p class="adm-muted">Creates an account invitation not tied to a page. To give someone access to a page, invite them from that page's Settings tab.</p>
+    <form class="adm-inline-form" @onsubmit="Invite">
+        <input type="email" @bind="inviteEmail" placeholder="name@example.com" required aria-label="Email" />
+        <button type="submit" class="adm-btn adm-btn-ghost">Create invite</button>
+    </form>
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private sealed record UserRow(Guid Id, string Email, string? DisplayName, bool IsSiteAdmin, bool LockedOut, bool HasPassword, int PageCount, List<string> Logins);
+
+    private List<UserRow> users = [];
+    private Guid? selfId;
+    private string inviteEmail = "";
+    private string? message;
+    private bool messageIsError;
+    private string? copyValue;
+
+    protected override async Task OnInitializedAsync()
+    {
+        selfId = PageAccess.GetUserId((await AuthState).User);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var now = DateTimeOffset.UtcNow;
+        var rows = await db.Users.AsNoTracking().OrderBy(u => u.Email)
+            .Select(u => new
+            {
+                u.Id, u.Email, u.DisplayName, u.IsSiteAdmin,
+                Locked = u.LockoutEnd != null && u.LockoutEnd > now,
+                HasPassword = u.PasswordHash != null,
+                Pages = u.Memberships.Count,
+            })
+            .ToListAsync();
+        var logins = (await db.UserLogins.AsNoTracking().ToListAsync())
+            .GroupBy(l => l.UserId).ToDictionary(g => g.Key, g => g.Select(l => l.ProviderDisplayName ?? l.LoginProvider).ToList());
+        users = rows.Select(r => new UserRow(r.Id, r.Email ?? "", r.DisplayName, r.IsSiteAdmin, r.Locked, r.HasPassword, r.Pages,
+            logins.GetValueOrDefault(r.Id) ?? [])).ToList();
+    }
+
+    /// <summary>Runs an action with a fresh UserManager scope, after confirming the caller is still a site admin.</summary>
+    private async Task WithUser(Guid id, Func<UserManager<AppUser>, AppUser, Task> action)
+    {
+        message = null;
+        copyValue = null;
+        if (!await Access.IsSiteAdminAsync((await AuthState).User))
+        {
+            Show("You are no longer a site admin.", error: true);
+            return;
+        }
+        using var scope = ScopeFactory.CreateScope();
+        var um = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+        var user = await um.FindByIdAsync(id.ToString());
+        if (user is null)
+        {
+            Show("That user no longer exists.", error: true);
+        }
+        else
+        {
+            await action(um, user);
+        }
+        await LoadAsync();
+    }
+
+    private Task ToggleAdmin(UserRow row) => WithUser(row.Id, async (um, u) =>
+    {
+        u.IsSiteAdmin = !u.IsSiteAdmin;
+        await um.UpdateAsync(u);
+        await um.UpdateSecurityStampAsync(u); // refresh their claims on next validation
+        Show(u.IsSiteAdmin ? $"{u.Email} is now a site admin." : $"{u.Email} is no longer a site admin.");
+    });
+
+    private Task ToggleLock(UserRow row) => WithUser(row.Id, async (um, u) =>
+    {
+        await um.SetLockoutEnabledAsync(u, true);
+        await um.SetLockoutEndDateAsync(u, row.LockedOut ? null : DateTimeOffset.MaxValue);
+        await um.UpdateSecurityStampAsync(u); // signs them out within a couple of minutes
+        Show(row.LockedOut ? $"{u.Email} unlocked." : $"{u.Email} locked and will be signed out.");
+    });
+
+    private Task ResetLink(UserRow row) => WithUser(row.Id, async (um, u) =>
+    {
+        var baseUrl = AppOptions.CurrentValue.BaseUrl ?? Nav.BaseUri;
+        var link = await MildlyImpressive.Web.Pages.Account.ForgotPasswordModel.BuildResetLinkAsync(um, u, baseUrl);
+        Show($"Password reset link for {u.Email}:", copy: link);
+    });
+
+    private async Task Delete(UserRow row)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", $"Delete {row.Email}? They lose access to all pages. Pages they own stay.")) return;
+        await WithUser(row.Id, async (um, u) =>
+        {
+            var result = await um.DeleteAsync(u);
+            Show(result.Succeeded ? $"{u.Email} deleted." : "Could not delete that user.", error: !result.Succeeded);
+        });
+    }
+
+    private async Task Invite()
+    {
+        message = null;
+        copyValue = null;
+        if (!await Access.IsSiteAdminAsync((await AuthState).User)) return;
+        try
+        {
+            var result = await Invites.CreateAsync(inviteEmail, null, PageRole.Editor, selfId!.Value, Nav.BaseUri);
+            Show(result.EmailSent ? "Invitation emailed. You can also share this link:" : "Share this invitation link:", copy: result.Link);
+            inviteEmail = "";
+        }
+        catch (PageValidationException ex)
+        {
+            Show(string.Join(" ", ex.Errors), error: true);
+        }
+    }
+
+    private void Show(string text, bool error = false, string? copy = null)
+    {
+        message = text;
+        messageIsError = error;
+        copyValue = copy;
+    }
+
+    private async Task Copy(string text)
+    {
+        try { await JS.InvokeVoidAsync("mildlyimpressive.copy", text); } catch (JSException) { }
+    }
+}

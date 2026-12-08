@@ -1,0 +1,213 @@
+@inject PageService Pages
+@inject PageAccess Access
+@inject InviteService Invites
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@inject Microsoft.Extensions.Options.IOptionsMonitor<MildlyImpressive.Web.Options.AppOptions> AppOptions
+
+<section class="adm-card">
+    <h2>Address</h2>
+    <div class="adm-copy">
+        <input readonly value="@PublicUrl" class="adm-mono" aria-label="Page address" />
+        <button class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="() => Copy(PublicUrl)">Copy</button>
+        <a class="adm-btn adm-btn-ghost adm-btn-sm" href="/@Slug" target="_blank" rel="noopener">Open ↗</a>
+    </div>
+    @if (CanManage)
+    {
+        <p class="adm-muted">
+            Changing the address breaks links people already have (in bios, QR codes, printed material),
+            and the old address becomes free for someone else to take.
+        </p>
+        <form class="adm-inline-form" @onsubmit="ChangeSlug">
+            <span class="adm-prefixed">
+                <span class="adm-prefix adm-mono">@SiteHost/</span>
+                <input @bind="newSlug" placeholder="@Slug" class="adm-mono" maxlength="@Slugs.MaxLength" aria-label="New address" />
+            </span>
+            <button type="submit" class="adm-btn adm-btn-ghost">Change address</button>
+        </form>
+    }
+    @Error(slugError)
+</section>
+
+<section class="adm-card">
+    <h2>People</h2>
+    <p class="adm-muted">Editors can change links and appearance. Owners can also change the address and manage people.</p>
+    <ul class="adm-list">
+        @foreach (var m in members)
+        {
+            <li @key="m.UserId">
+                <span>@(m.DisplayName ?? m.Email) <span class="adm-muted">@(m.DisplayName is null ? "" : m.Email)</span></span>
+                <span class="adm-list-actions">
+                    @if (CanManage)
+                    {
+                        <select value="@m.Role" @onchange="e => SetRole(m, Enum.Parse<PageRole>(e.Value!.ToString()!))" aria-label="Role">
+                            <option value="@PageRole.Editor">Editor</option>
+                            <option value="@PageRole.Owner">Owner</option>
+                        </select>
+                        <button class="adm-btn adm-btn-ghost adm-btn-sm adm-danger" @onclick="() => RemoveMember(m)">Remove</button>
+                    }
+                    else
+                    {
+                        <span class="adm-badge adm-badge-soft">@m.Role</span>
+                    }
+                </span>
+            </li>
+        }
+    </ul>
+
+    @if (CanManage)
+    {
+        <h3>Invite someone</h3>
+        <form class="adm-inline-form" @onsubmit="Invite">
+            <input type="email" @bind="inviteEmail" placeholder="name@example.com" aria-label="Email to invite" required />
+            <select @bind="inviteRole" aria-label="Role">
+                <option value="@PageRole.Editor">Editor</option>
+                <option value="@PageRole.Owner">Owner</option>
+            </select>
+            <button type="submit" class="adm-btn adm-btn-ghost">Create invite</button>
+        </form>
+        @if (lastInvite is not null)
+        {
+            <div class="adm-alert adm-alert-ok">
+                @(lastInvite.EmailSent ? "Invitation emailed. You can also share this link:" : "Share this link with them (it expires in 14 days):")
+                <div class="adm-copy">
+                    <input readonly value="@lastInvite.Link" class="adm-mono" aria-label="Invite link" />
+                    <button class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="() => Copy(lastInvite.Link)">Copy</button>
+                </div>
+            </div>
+        }
+        @if (pending.Count > 0)
+        {
+            <h3>Pending invitations</h3>
+            <ul class="adm-list">
+                @foreach (var i in pending)
+                {
+                    <li @key="i.Id">
+                        <span>@i.Email <span class="adm-muted">· @i.Role · expires @i.ExpiresAt.ToString("yyyy-MM-dd")</span></span>
+                        <span class="adm-list-actions">
+                            <button class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="() => Copy(InviteLink(i))">Copy link</button>
+                            <button class="adm-btn adm-btn-ghost adm-btn-sm adm-danger" @onclick="() => Revoke(i)">Revoke</button>
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+    }
+    @Error(memberError)
+</section>
+
+@if (CanManage)
+{
+    <section class="adm-card adm-danger-zone">
+        <h2>Delete page</h2>
+        <p>This permanently deletes the page, its links, images and analytics. Type <b>@PageName</b> to confirm.</p>
+        <form class="adm-inline-form" @onsubmit="Delete">
+            <input @bind="confirmName" @bind:event="oninput" aria-label="Type the page name to confirm" />
+            <button type="submit" class="adm-btn adm-btn-danger" disabled="@(confirmName != PageName)">Delete page</button>
+        </form>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid PageId { get; set; }
+    [Parameter, EditorRequired] public string PageName { get; set; } = "";
+    [Parameter] public bool CanManage { get; set; }
+    [Parameter, EditorRequired] public string Slug { get; set; } = "";
+    [Parameter] public EventCallback<string> OnSlugChanged { get; set; }
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private List<MemberInfo> members = [];
+    private List<Invite> pending = [];
+    private string newSlug = "";
+    private string inviteEmail = "";
+    private PageRole inviteRole = PageRole.Editor;
+    private InviteResult? lastInvite;
+    private string? slugError;
+    private string? memberError;
+    private string confirmName = "";
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        members = await Pages.ListMembersAsync(PageId);
+        pending = CanManage ? await Invites.ListPendingAsync(PageId) : [];
+    }
+
+    private async Task Run(Func<Task> action, Action<string?> setError)
+    {
+        setError(null);
+        try
+        {
+            // Every action here is owner-only; re-check in case roles changed during this session.
+            if (await Access.GetAccessAsync((await AuthState).User, PageId) != PageAccessLevel.Owner)
+                throw new PageValidationException(["Only page owners can do that."]);
+            await action();
+        }
+        catch (PageValidationException ex)
+        {
+            setError(string.Join(" ", ex.Errors));
+        }
+        await LoadAsync();
+    }
+
+    private string SiteBaseUrl => (AppOptions.CurrentValue.BaseUrl ?? Nav.BaseUri).TrimEnd('/');
+    private string SiteHost => new Uri(SiteBaseUrl).Authority;
+    private string PublicUrl => $"{SiteBaseUrl}/{Slug}";
+
+    private Task ChangeSlug() => Run(async () =>
+    {
+        if (string.IsNullOrWhiteSpace(newSlug)) return;
+        if (!await JS.InvokeAsync<bool>("confirm", $"Move this page to /{newSlug.Trim().ToLowerInvariant()}? Links to /{Slug} will stop working.")) return;
+        var changed = await Pages.ChangeSlugAsync(PageId, newSlug);
+        newSlug = "";
+        await OnSlugChanged.InvokeAsync(changed);
+    }, e => slugError = e);
+
+    private Task SetRole(MemberInfo m, PageRole role) =>
+        Run(() => Pages.SetMemberRoleAsync(PageId, m.UserId, role), e => memberError = e);
+
+    private Task RemoveMember(MemberInfo m) => Run(async () =>
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", $"Remove {m.Email} from this page?")) return;
+        await Pages.RemoveMemberAsync(PageId, m.UserId);
+    }, e => memberError = e);
+
+    private Task Invite() => Run(async () =>
+    {
+        var userId = PageAccess.GetUserId((await AuthState).User)!.Value;
+        lastInvite = await Invites.CreateAsync(inviteEmail, PageId, inviteRole, userId, Nav.BaseUri);
+        inviteEmail = "";
+    }, e => memberError = e);
+
+    private Task Revoke(Invite i) => Run(() => Invites.RevokeAsync(i.Id), e => memberError = e);
+
+    private string InviteLink(Invite i) => $"{SiteBaseUrl}/account/invite/{i.Token}";
+
+    private async Task Copy(string text)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("mildlyimpressive.copy", text);
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    private async Task Delete()
+    {
+        if (confirmName != PageName) return;
+        if (await Access.GetAccessAsync((await AuthState).User, PageId) != PageAccessLevel.Owner) return;
+        await Pages.DeleteAsync(PageId);
+        Nav.NavigateTo("/admin", forceLoad: true);
+    }
+
+    private static RenderFragment Error(string? message) => __builder =>
+    {
+        if (message is not null)
+        {
+            <div class="adm-alert adm-alert-error">@message</div>
+        }
+    };
+}

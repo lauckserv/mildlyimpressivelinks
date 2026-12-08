@@ -1,0 +1,145 @@
+# The app: a Deployment whose init container applies database migrations, a Service,
+# and a volume for uploaded images.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mildly-impressive
+  labels: &labels
+    app.kubernetes.io/name: mildly-impressive
+    app.kubernetes.io/component: app
+spec:
+  # Uploaded images live on a ReadWriteOnce volume, so keep one replica and Recreate.
+  # With a ReadWriteMany storage class you can raise replicas and use RollingUpdate.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        fsGroup: 1654
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+      initContainers:
+        - name: migrate
+          image: mildly-impressive # set in kustomization.yaml
+          args: ["--migrate"]
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: { name: mildly-impressive-db, key: POSTGRES_USER }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mildly-impressive-db, key: POSTGRES_PASSWORD }
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef: { name: mildly-impressive-db, key: POSTGRES_DB }
+            # Kubernetes expands $(VAR) from the entries above. For an external database,
+            # replace this with a secretKeyRef to your own connection string.
+            - name: ConnectionStrings__Default
+              value: "Host=mildly-impressive-postgres;Database=$(POSTGRES_DB);Username=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);GssEncryptionMode=Disable"
+          securityContext: &containerSecurity
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+
+      containers:
+        - name: app
+          image: mildly-impressive # set in kustomization.yaml
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: { name: mildly-impressive-db, key: POSTGRES_USER }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mildly-impressive-db, key: POSTGRES_PASSWORD }
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef: { name: mildly-impressive-db, key: POSTGRES_DB }
+            - name: ConnectionStrings__Default
+              value: "Host=mildly-impressive-postgres;Database=$(POSTGRES_DB);Username=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);GssEncryptionMode=Disable"
+            # CHANGE: the public URL of the site, used in emailed and copied invite and reset links.
+            - name: App__BaseUrl
+              value: https://links.example.com
+            # Honour X-Forwarded-For/Proto from the ingress controller. To trust only the ingress pods,
+            # set App__KnownNetworks to their network instead, e.g. "10.42.0.0/16".
+            - name: App__TrustAllProxies
+              value: "true"
+            - name: Auth__AllowRegistration
+              value: "false"
+            - name: Metrics__RawRetentionDays
+              value: "90"
+            # e.g. CF-IPCountry when behind Cloudflare
+            - name: Metrics__CountryHeader
+              value: ""
+          envFrom:
+            - secretRef:
+                name: mildly-impressive-app
+          startupProbe:
+            httpGet: { path: /healthz/live, port: http }
+            failureThreshold: 30
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: { path: /healthz/live, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: { path: /healthz/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext: *containerSecurity
+          volumeMounts:
+            - { name: media, mountPath: /data/media }
+            - { name: tmp, mountPath: /tmp }
+
+      volumes:
+        - name: media
+          persistentVolumeClaim:
+            claimName: mildly-impressive-media
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mildly-impressive
+  labels:
+    app.kubernetes.io/name: mildly-impressive
+    app.kubernetes.io/component: app
+spec:
+  selector:
+    app.kubernetes.io/name: mildly-impressive
+    app.kubernetes.io/component: app
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mildly-impressive-media
+  annotations:
+    # Keep uploads if Argo CD prunes the app.
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  # storageClassName: longhorn
+  resources:
+    requests:
+      storage: 2Gi

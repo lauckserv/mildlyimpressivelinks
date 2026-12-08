@@ -1,0 +1,9 @@
+<Project>
+  <!-- Keep container builds (bind-mounted source) from sharing obj/bin with builds on the host OS. -->
+  <PropertyGroup Condition="'$(DOTNET_RUNNING_IN_CONTAINER)' == 'true' And '$(MILDLY_IMAGE_BUILD)' != 'true'">
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory).build/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory).build/$(MSBuildProjectName)/bin/</BaseOutputPath>
+    <!-- The host's own obj/bin folders are no longer the default outputs, so exclude them explicitly. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

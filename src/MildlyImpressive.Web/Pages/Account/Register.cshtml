@@ -1,0 +1,42 @@
+@page
+@model RegisterModel
+@{
+    ViewData["Title"] = "Create account";
+}
+
+<h1>Create account</h1>
+
+@if (!Model.Allowed)
+{
+    <div class="adm-alert adm-alert-error">Registration is invite-only. Ask an administrator for an invitation link.</div>
+    <p><a asp-page="./Login">Back to sign in</a></p>
+}
+else
+{
+    @if (Model.InvitePageName is not null)
+    {
+        <p class="adm-muted">You're joining <b>@Model.InvitePageName</b>.</p>
+    }
+    <form method="post" asp-route-invite="@Model.InviteToken" class="adm-form">
+        <div asp-validation-summary="All" class="adm-alert adm-alert-error"></div>
+        <label>Display name
+            <input asp-for="Input.DisplayName" autocomplete="name" />
+        </label>
+        <label>Email
+            <input asp-for="Input.Email" type="email" autocomplete="username" required readonly="@(Model.InviteEmail is not null)" />
+        </label>
+        <label>Password <span class="adm-muted">(at least 10 characters)</span>
+            <input asp-for="Input.Password" type="password" autocomplete="new-password" required minlength="10" />
+        </label>
+        <label>Confirm password
+            <input asp-for="Input.ConfirmPassword" type="password" autocomplete="new-password" required />
+        </label>
+        <button type="submit" class="adm-btn adm-btn-primary">Create account</button>
+    </form>
+
+    @if (Model.ExternalLogins.Count > 0 && Model.InviteToken is not null)
+    {
+        <div class="acc-divider"><span>or</span></div>
+        <partial name="_ExternalButtons" model="(Model.ExternalLogins, Model.InviteReturnUrl)" />
+    }
+}

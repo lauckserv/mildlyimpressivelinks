@@ -1,0 +1,45 @@
+@page "{token}"
+@model InviteModel
+@{
+    ViewData["Title"] = "Invitation";
+}
+
+<h1>Invitation</h1>
+
+@if (Model.Invite is null)
+{
+    <div class="adm-alert adm-alert-error">This invitation is invalid, expired, or has already been used.</div>
+    <p><a asp-page="./Login">Go to sign in</a></p>
+}
+else
+{
+    <p>
+        @if (Model.Invite.Page is not null)
+        {
+            <text>You've been invited to help manage <b>@Model.Invite.Page.Name</b> as <b>@Model.Invite.Role</b>.</text>
+        }
+        else
+        {
+            <text>You've been invited to create an account.</text>
+        }
+    </p>
+
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <p class="adm-muted">Signed in as @User.Identity.Name.</p>
+        <form method="post" class="adm-form">
+            <button type="submit" class="adm-btn adm-btn-primary">Accept invitation</button>
+        </form>
+    }
+    else
+    {
+        <div class="acc-stack">
+            @if (Model.LocalEnabled)
+            {
+                <a class="adm-btn adm-btn-primary" asp-page="./Register" asp-route-invite="@Model.Invite.Token">Create an account with a password</a>
+            }
+            <partial name="_ExternalButtons" model="(Model.ExternalLogins, Model.ReturnPath)" />
+            <a class="adm-btn adm-btn-ghost" asp-page="./Login" asp-route-returnUrl="@Request.Path">I already have an account</a>
+        </div>
+    }
+}

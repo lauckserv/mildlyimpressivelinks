@@ -1,0 +1,199 @@
+/* Public link page. All theme values arrive as custom properties on .lp-root (see ThemeCss.cs). */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body.lp-body { margin: 0; background: #f4f1ea; color: #333; }
+
+.lp-root {
+    position: relative;
+    isolation: isolate;
+    min-height: 100vh;
+    min-height: 100dvh;
+    color: var(--lp-bio-color);
+    font-family: var(--lp-body-font);
+    font-size: var(--lp-font-size);
+    line-height: 1.5;
+    text-align: var(--lp-align);
+    background: var(--lp-bg-color);
+    overflow-x: hidden;
+}
+
+.lp-bg {
+    position: fixed;
+    inset: calc(var(--lp-bg-blur) * -2);
+    z-index: -2;
+    background: var(--lp-background);
+    filter: blur(var(--lp-bg-blur));
+}
+
+.lp-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: var(--lp-overlay-color);
+    opacity: var(--lp-overlay-opacity);
+    pointer-events: none;
+}
+
+/* In the editor preview the page lives inside a scrolling frame, so pin layers to it instead of the viewport. */
+.lp-preview { min-height: 100%; }
+.lp-preview .lp-bg, .lp-preview .lp-overlay { position: absolute; }
+
+.lp-header {
+    max-width: var(--lp-width);
+    margin: 0 auto;
+    height: var(--lp-header-height);
+    overflow: hidden;
+}
+.lp-header:not(.lp-header-full) { padding: 16px 16px 0; height: calc(var(--lp-header-height) + 16px); }
+.lp-header:not(.lp-header-full) img { border-radius: 16px; }
+.lp-header-full { max-width: none; }
+.lp-header img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.lp-container {
+    max-width: var(--lp-width);
+    margin: 0 auto;
+    padding: 48px 20px 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+.lp-left .lp-container { align-items: stretch; }
+.lp-has-header { padding-top: 0; }
+
+.lp-avatar {
+    width: var(--lp-avatar-size);
+    height: var(--lp-avatar-size);
+    object-fit: cover;
+    border-radius: var(--lp-avatar-radius);
+    border: 3px solid var(--lp-avatar-border);
+    background: var(--lp-avatar-border);
+    box-shadow: 0 4px 18px rgb(0 0 0 / .18);
+}
+.lp-left .lp-avatar { align-self: flex-start; }
+.lp-has-header .lp-avatar { margin-top: calc(var(--lp-avatar-size) / -2); position: relative; }
+
+.lp-title {
+    margin: 16px 0 4px;
+    font-family: var(--lp-heading-font);
+    font-size: 1.6em;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--lp-title-color);
+    overflow-wrap: anywhere;
+}
+
+.lp-bio {
+    margin: 0 0 8px;
+    max-width: 52ch;
+    white-space: pre-line;
+    color: var(--lp-bio-color);
+    overflow-wrap: anywhere;
+}
+
+.lp-socials {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin: 12px 0 8px;
+}
+.lp-left .lp-socials { justify-content: flex-start; }
+
+.lp-social {
+    display: inline-flex;
+    padding: 8px;
+    border-radius: 999px;
+    transition: transform .15s ease, background-color .15s ease;
+}
+.lp-social:hover { transform: translateY(-2px); background: rgb(127 127 127 / .14); }
+.lp-social:focus-visible { outline: 2px solid var(--lp-social-color); outline-offset: 2px; }
+
+.lp-icon {
+    display: block;
+    width: var(--lp-social-size);
+    height: var(--lp-social-size);
+    background-color: var(--lp-social-color);
+    -webkit-mask: var(--icon) center / contain no-repeat;
+    mask: var(--icon) center / contain no-repeat;
+}
+
+.lp-collection { width: 100%; margin-top: 28px; }
+
+.lp-collection-title {
+    margin: 0 0 4px;
+    font-family: var(--lp-heading-font);
+    font-size: 1.05em;
+    font-weight: 600;
+    letter-spacing: .01em;
+    color: var(--lp-collection-color);
+}
+
+.lp-collection-desc { margin: 0 0 10px; font-size: .92em; opacity: .9; }
+
+.lp-details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; justify-content: center; }
+.lp-left .lp-details > summary { justify-content: flex-start; }
+.lp-details > summary::-webkit-details-marker { display: none; }
+.lp-details > summary::after { content: "▾"; color: var(--lp-collection-color); transition: transform .15s ease; }
+.lp-details:not([open]) > summary::after { transform: rotate(-90deg); }
+.lp-details > summary .lp-collection-title { margin: 0; }
+
+.lp-links { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 12px; }
+
+.lp-btn {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 56px;
+    padding: 12px 20px;
+    border-radius: var(--lp-btn-radius);
+    border: 2px solid var(--lp-btn-border);
+    background: var(--lp-btn-color);
+    color: var(--lp-btn-text);
+    text-decoration: none;
+    font-weight: 600;
+    text-align: center;
+    transition: transform .15s ease, background-color .15s ease, box-shadow .15s ease;
+}
+.lp-btn:hover { background: var(--lp-btn-hover); transform: translateY(-1px); }
+.lp-btn:focus-visible { outline: 3px solid var(--lp-btn-border); outline-offset: 3px; }
+
+.lp-btn-outline .lp-btn { background: transparent; color: var(--lp-btn-border); }
+.lp-btn-outline .lp-btn:hover { background: var(--lp-btn-hover); color: var(--lp-btn-text); }
+.lp-btn-soft .lp-btn { border-color: transparent; box-shadow: 0 6px 20px -6px var(--lp-btn-shadow); }
+.lp-btn-soft .lp-btn:hover { box-shadow: 0 10px 26px -8px var(--lp-btn-shadow); }
+.lp-btn-hard .lp-btn { border-color: var(--lp-btn-shadow); box-shadow: 4px 4px 0 var(--lp-btn-shadow); }
+.lp-btn-hard .lp-btn:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--lp-btn-shadow); }
+
+.lp-thumb {
+    position: absolute;
+    left: 8px;
+    width: 40px;
+    height: 40px;
+    object-fit: cover;
+    border-radius: calc(var(--lp-btn-radius) * .6);
+}
+.lp-btn:has(.lp-thumb) { padding-left: 60px; padding-right: 60px; }
+
+.lp-btn-text { display: flex; flex-direction: column; min-width: 0; }
+.lp-btn-title { overflow-wrap: anywhere; }
+.lp-btn-sub { font-size: .82em; font-weight: 400; opacity: .8; }
+
+.lp-footer { margin-top: 40px; font-size: .8em; color: var(--lp-footer-color); }
+
+.lp-message {
+    max-width: 480px;
+    margin: 18vh auto 0;
+    padding: 0 20px;
+    text-align: center;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: inherit;
+}
+.lp-message h1 { font-size: 1.6rem; margin-bottom: .4rem; }
+
+@media (prefers-reduced-motion: reduce) {
+    .lp-btn, .lp-social, .lp-details > summary::after { transition: none; }
+    .lp-btn:hover, .lp-social:hover { transform: none; }
+}

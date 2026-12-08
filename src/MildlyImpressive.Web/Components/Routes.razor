@@ -1,0 +1,12 @@
+<Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+    <Found Context="routeData">
+        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(AdminLayout)">
+            <NotAuthorized>
+                <div class="adm-card">
+                    <h2>Not allowed</h2>
+                    <p>You don't have permission to view this page.</p>
+                </div>
+            </NotAuthorized>
+        </AuthorizeRouteView>
+    </Found>
+</Router>

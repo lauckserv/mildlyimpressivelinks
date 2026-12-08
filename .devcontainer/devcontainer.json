@@ -1,0 +1,30 @@
+{
+  "name": "Mildly Impressive Links",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "workspace",
+  "workspaceFolder": "/workspaces/mildly-impressive",
+  "shutdownAction": "stopCompose",
+  "remoteUser": "vscode",
+
+  // The named volume for the NuGet cache is created root-owned; hand it to the dev user, then restore.
+  "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.nuget && dotnet tool restore && dotnet restore MildlyImpressive.sln",
+
+  "forwardPorts": [5085, "db:5432"],
+  "portsAttributes": {
+    "5085": { "label": "App", "onAutoForward": "openBrowser" },
+    "db:5432": { "label": "Postgres", "onAutoForward": "silent" }
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-dotnettools.csdevkit",
+        "ms-dotnettools.csharp",
+        "ms-azuretools.vscode-docker"
+      ],
+      "settings": {
+        "dotnet.defaultSolution": "MildlyImpressive.sln"
+      }
+    }
+  }
+}

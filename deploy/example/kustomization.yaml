@@ -1,0 +1,36 @@
+# Example deployment for Mildly Impressive Links: the app, a bundled PostgreSQL and an Ingress.
+# Plain manifests with Kustomize, so Argo CD (or `kubectl apply -k`) can use this folder as is.
+#
+# Before the first sync, create the two secrets the manifests read (don't commit them):
+#
+#   kubectl create namespace mildly-impressive
+#   kubectl -n mildly-impressive create secret generic mildly-impressive-db \
+#     --from-literal=POSTGRES_USER=mildlyimpressive \
+#     --from-literal=POSTGRES_DB=mildlyimpressive \
+#     --from-literal=POSTGRES_PASSWORD="$(openssl rand -base64 24)"
+#   kubectl -n mildly-impressive create secret generic mildly-impressive-app \
+#     --from-literal=Auth__BootstrapAdminEmail=you@example.com \
+#     --from-literal=Auth__BootstrapAdminPassword="$(openssl rand -base64 18)"
+#
+# Optional keys for mildly-impressive-app: Auth__Google__ClientId, Auth__Google__ClientSecret,
+# Auth__Microsoft__ClientId, Auth__Microsoft__ClientSecret, Auth__Microsoft__TenantId,
+# Smtp__Host, Smtp__Username, Smtp__Password, Smtp__From.
+# In a GitOps repo, manage them with Sealed Secrets, External Secrets or SOPS instead.
+#
+# Then change the values marked "CHANGE" below and in ingress.yaml and app.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mildly-impressive
+
+resources:
+  - app.yaml
+  - postgres.yaml
+  - ingress.yaml
+  # Nightly pg_dump to its own volume (optional):
+  # - backup.yaml
+
+images:
+  - name: mildly-impressive
+    newName: ghcr.io/your-user/mildly-impressive # CHANGE: ghcr.io/<owner>/<repo>, all lowercase
+    newTag: "0.1.0"                               # CHANGE: a release tag, or sha-<short sha>

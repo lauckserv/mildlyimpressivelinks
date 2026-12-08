@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>@ViewData["Title"] · Mildly Impressive Links</title>
+    <link rel="stylesheet" href="~/css/admin.css" asp-append-version="true" />
+</head>
+<body class="adm-body">
+    <div class="acc-wrap">
+        <a href="/admin" class="adm-brand acc-brand">Mildly Impressive Links</a>
+        <div class="adm-card acc-card">
+            @RenderBody()
+        </div>
+    </div>
+</body>
+</html>

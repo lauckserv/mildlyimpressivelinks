@@ -1,0 +1,65 @@
+@page
+@model ManageModel
+@{
+    ViewData["Title"] = "Account";
+}
+
+<h1>Your account</h1>
+<p class="adm-muted">@Model.Email · <a href="/admin">Back to pages</a></p>
+
+@if (!string.IsNullOrEmpty(Model.StatusMessage))
+{
+    <div class="adm-alert @(Model.StatusIsError ? "adm-alert-error" : "adm-alert-ok")">@Model.StatusMessage</div>
+}
+
+<h2>Profile</h2>
+<form method="post" asp-page-handler="Profile" class="adm-form">
+    <label>Display name
+        <input name="displayName" value="@Model.DisplayName" maxlength="100" />
+    </label>
+    <button type="submit" class="adm-btn adm-btn-primary">Save</button>
+</form>
+
+<h2>@(Model.HasPassword ? "Change password" : "Set a password")</h2>
+<form method="post" asp-page-handler="Password" class="adm-form">
+    @if (Model.HasPassword)
+    {
+        <label>Current password
+            <input name="currentPassword" type="password" autocomplete="current-password" required />
+        </label>
+    }
+    <label>New password <span class="adm-muted">(at least 10 characters)</span>
+        <input name="newPassword" type="password" autocomplete="new-password" required minlength="10" />
+    </label>
+    <button type="submit" class="adm-btn adm-btn-primary">@(Model.HasPassword ? "Change password" : "Set password")</button>
+</form>
+
+@if (Model.CurrentLogins.Count > 0 || Model.OtherLogins.Count > 0)
+{
+    <h2>Single sign-on</h2>
+    <ul class="adm-list">
+        @foreach (var login in Model.CurrentLogins)
+        {
+            <li>
+                <span>@(login.ProviderDisplayName ?? login.LoginProvider)</span>
+                @if (Model.CanRemoveLogin)
+                {
+                    <form method="post" asp-page-handler="RemoveLogin">
+                        <input type="hidden" name="loginProvider" value="@login.LoginProvider" />
+                        <input type="hidden" name="providerKey" value="@login.ProviderKey" />
+                        <button type="submit" class="adm-btn adm-btn-ghost adm-btn-sm">Unlink</button>
+                    </form>
+                }
+            </li>
+        }
+    </ul>
+    @if (Model.OtherLogins.Count > 0)
+    {
+        <form method="post" asp-page-handler="LinkLogin" class="acc-external">
+            @foreach (var s in Model.OtherLogins)
+            {
+                <button type="submit" name="provider" value="@s.Name" class="adm-btn adm-btn-ghost">Link @(s.DisplayName ?? s.Name)</button>
+            }
+        </form>
+    }
+}

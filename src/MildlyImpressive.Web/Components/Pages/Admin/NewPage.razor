@@ -1,0 +1,89 @@
+@page "/admin/pages/new"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject PageAccess Access
+@inject PageService Pages
+@inject NavigationManager Nav
+@inject Microsoft.Extensions.Options.IOptionsMonitor<MildlyImpressive.Web.Options.AppOptions> AppOptions
+
+<PageTitle>New page · Mildly Impressive Links</PageTitle>
+
+<div class="adm-head">
+    <h1>New page</h1>
+</div>
+
+@if (!allowed)
+{
+    <div class="adm-card"><p>Only site administrators can create pages.</p></div>
+}
+else
+{
+    <div class="adm-card adm-narrow">
+        <form class="adm-form" @onsubmit="Create">
+            <label>Name <span class="adm-muted">(for you, e.g. "Personal" or "Riverside Choir")</span>
+                <input @bind="name" @bind:event="oninput" @bind:after="SuggestSlug" required maxlength="200" />
+            </label>
+            <label>Title <span class="adm-muted">(shown at the top of the page)</span>
+                <input @bind="title" maxlength="200" />
+            </label>
+            <label>Address <span class="adm-muted">(lowercase letters, digits and dashes; owners can change it later)</span>
+                <span class="adm-prefixed">
+                    <span class="adm-prefix adm-mono">@SiteHost/</span>
+                    <input @bind="slug" @bind:event="oninput" @bind:after="() => slugEdited = true" placeholder="your-name" class="adm-mono" required maxlength="@Slugs.MaxLength" />
+                </span>
+            </label>
+            @if (errors.Count > 0)
+            {
+                <div class="adm-alert adm-alert-error">@foreach (var e in errors) { <div>@e</div> }</div>
+            }
+            <button type="submit" class="adm-btn adm-btn-primary" disabled="@busy">Create page</button>
+        </form>
+    </div>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private string name = "";
+    private string title = "";
+    private string slug = "";
+    private bool slugEdited;
+    private bool allowed;
+    private bool busy;
+    private List<string> errors = [];
+
+    private string SiteHost => new Uri(Nav.BaseUri).Authority;
+
+    // Follow the name until the user types an address of their own.
+    private void SuggestSlug()
+    {
+        if (!slugEdited) slug = Slugs.Suggest(name);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState).User;
+        allowed = AppOptions.CurrentValue.AllowUsersToCreatePages || await Access.IsSiteAdminAsync(user);
+    }
+
+    private async Task Create()
+    {
+        errors = [];
+        busy = true;
+        try
+        {
+            var user = (await AuthState).User;
+            var userId = PageAccess.GetUserId(user) ?? throw new InvalidOperationException("Not signed in.");
+            var page = await Pages.CreateAsync(name, title, userId, slug);
+            Nav.NavigateTo($"/admin/pages/{page.Id}");
+        }
+        catch (PageValidationException ex)
+        {
+            errors = ex.Errors.ToList();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

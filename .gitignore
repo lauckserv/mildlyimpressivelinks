@@ -1,0 +1,13 @@
+bin/
+obj/
+.build/
+.media/
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.user
+*.swp
+.env
+deploy/helm/
+TestResults/

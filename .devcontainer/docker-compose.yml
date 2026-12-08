@@ -1,0 +1,44 @@
+# Dev container: .NET 10 SDK workspace + Postgres 17.
+# Separate project name and volumes from the root docker-compose.yml, so the two never share a database.
+name: mildly-impressive-dev
+
+services:
+  workspace:
+    image: mcr.microsoft.com/devcontainers/dotnet:10.0
+    command: sleep infinity
+    volumes:
+      - ..:/workspaces/mildly-impressive:cached
+      - nuget:/home/vscode/.nuget/packages
+    environment:
+      # Keeps container build output in .build/ (see Directory.Build.props), apart from a host IDE's obj/bin.
+      DOTNET_RUNNING_IN_CONTAINER: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Default: "Host=db;Database=mildlyimpressive;Username=mildlyimpressive;Password=mildly-dev-password;GssEncryptionMode=Disable"
+      # Integration tests create and drop a throwaway database per run on this server.
+      TEST_PG_CONNECTION: "Host=db;Database=postgres;Username=mildlyimpressive;Password=mildly-dev-password;GssEncryptionMode=Disable"
+      Auth__BootstrapAdminEmail: admin@example.com
+      Auth__BootstrapAdminPassword: change-me-please
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mildlyimpressive
+      POSTGRES_PASSWORD: mildly-dev-password
+      POSTGRES_DB: mildlyimpressive
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mildlyimpressive -d mildlyimpressive"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  nuget:

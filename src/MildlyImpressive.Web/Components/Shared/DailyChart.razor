@@ -1,0 +1,77 @@
+@using System.Globalization
+@* Single-series daily bar chart. One measure at a time (no dual axis); hover a bar for its value. *@
+@{
+    const int W = 720, H = 220, L = 40, R = 8, T = 12, B = 28;
+    var plotW = W - L - R;
+    var plotH = H - T - B;
+    var n = Math.Max(1, Points.Count);
+    var max = Math.Max(1, Points.Count == 0 ? 1 : Points.Max(p => p.Value));
+    var niceMax = NiceCeiling(max);
+    var slot = (double)plotW / n;
+    var gap = Math.Min(2.0, slot * 0.2);
+    var barW = Math.Max(1, slot - gap);
+    var labelEvery = Math.Max(1, (int)Math.Ceiling(n / 8.0));
+}
+<figure class="adm-chart">
+    <svg viewBox="0 0 @W @H" role="img" aria-label="@AriaLabel" preserveAspectRatio="none">
+        @for (var i = 0; i <= 4; i++)
+        {
+            var v = niceMax * i / 4.0;
+            var y = T + plotH - plotH * i / 4.0;
+            <line x1="@L" x2="@(W - R)" y1="@F(y)" y2="@F(y)" class="adm-chart-grid" />
+            @SvgText(L - 6, y + 4, "end", Short(v))
+        }
+        @for (var i = 0; i < Points.Count; i++)
+        {
+            var p = Points[i];
+            var h = plotH * p.Value / niceMax;
+            var x = L + i * slot + gap / 2;
+            var y = T + plotH - h;
+            <g class="adm-chart-bar">
+                <rect x="@F(L + i * slot)" y="@T" width="@F(slot)" height="@plotH" class="adm-chart-hit" />
+                @if (p.Value > 0)
+                {
+                    <path d="@BarPath(x, y, barW, h)" class="adm-chart-mark" />
+                }
+                <title>@p.Label: @p.Value.ToString("N0", CultureInfo.InvariantCulture) @Unit</title>
+            </g>
+            @if (i % labelEvery == 0)
+            {
+                @SvgText(L + i * slot + slot / 2, H - 8, "middle", p.Label)
+            }
+        }
+        <line x1="@L" x2="@(W - R)" y1="@(T + plotH)" y2="@(T + plotH)" class="adm-chart-baseline" />
+    </svg>
+</figure>
+
+@code {
+    public sealed record ChartPoint(string Label, int Value);
+
+    [Parameter, EditorRequired] public IReadOnlyList<ChartPoint> Points { get; set; } = [];
+    [Parameter] public string Unit { get; set; } = "";
+    [Parameter] public string AriaLabel { get; set; } = "Daily chart";
+
+    // <text> is reserved in Razor, so axis labels are emitted as encoded markup.
+    private static MarkupString SvgText(double x, double y, string anchor, string content) =>
+        new($"<text x=\"{F(x)}\" y=\"{F(y)}\" text-anchor=\"{anchor}\" class=\"adm-chart-axis\">{System.Net.WebUtility.HtmlEncode(content)}</text>");
+
+    private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    // Top corners rounded (4px, smaller for thin bars); bottom square, anchored to the baseline.
+    private static string BarPath(double x, double y, double w, double h)
+    {
+        var r = Math.Min(4, Math.Min(w / 2, h));
+        return $"M{F(x)},{F(y + h)} V{F(y + r)} Q{F(x)},{F(y)} {F(x + r)},{F(y)} H{F(x + w - r)} Q{F(x + w)},{F(y)} {F(x + w)},{F(y + r)} V{F(y + h)} Z";
+    }
+
+    private static double NiceCeiling(int max)
+    {
+        var mag = Math.Pow(10, Math.Floor(Math.Log10(max)));
+        foreach (var m in new[] { 1, 2, 2.5, 5, 10 })
+            if (m * mag >= max) return Math.Max(4, m * mag);
+        return max;
+    }
+
+    private static string Short(double v) =>
+        v >= 1_000_000 ? F(v / 1_000_000) + "M" : v >= 10_000 ? F(v / 1000) + "k" : F(Math.Round(v));
+}

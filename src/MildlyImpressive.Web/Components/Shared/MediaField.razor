@@ -1,0 +1,67 @@
+@inject MediaStore Media
+
+<div class="adm-media">
+    <span class="adm-media-label">@Label</span>
+    <div class="adm-media-row">
+        @if (Value is { } id)
+        {
+            <img src="@MediaStore.Url(id)" alt="" class="adm-media-thumb @(Round ? "adm-round" : "")" />
+        }
+        else
+        {
+            <div class="adm-media-thumb adm-media-empty @(Round ? "adm-round" : "")">none</div>
+        }
+        <div class="adm-media-actions">
+            <label class="adm-btn adm-btn-ghost adm-btn-sm adm-file">
+                @(busy ? "Uploading…" : Value is null ? "Upload" : "Replace")
+                <InputFile OnChange="Upload" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon" disabled="@busy" />
+            </label>
+            @if (Value is not null)
+            {
+                <button type="button" class="adm-btn adm-btn-ghost adm-btn-sm" @onclick="Clear">Remove</button>
+            }
+        </div>
+    </div>
+    @if (error is not null)
+    {
+        <div class="adm-field-error">@error</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid PageId { get; set; }
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public Guid? Value { get; set; }
+    [Parameter] public EventCallback<Guid?> ValueChanged { get; set; }
+    [Parameter] public bool Round { get; set; }
+
+    private bool busy;
+    private string? error;
+
+    private async Task Upload(InputFileChangeEventArgs e)
+    {
+        error = null;
+        if (e.File.Size > Media.MaxBytes)
+        {
+            error = $"Images must be {Media.MaxBytes / (1024 * 1024)} MB or smaller.";
+            return;
+        }
+        busy = true;
+        try
+        {
+            await using var stream = e.File.OpenReadStream(Media.MaxBytes);
+            var asset = await Media.SaveAsync(PageId, stream, e.File.Name);
+            await ValueChanged.InvokeAsync(asset.Id);
+        }
+        catch (PageValidationException ex)
+        {
+            error = string.Join(" ", ex.Errors);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task Clear() => ValueChanged.InvokeAsync(null);
+}

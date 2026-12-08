@@ -1,0 +1,12 @@
+@model (IList<Microsoft.AspNetCore.Authentication.AuthenticationScheme> Schemes, string? ReturnUrl)
+@if (Model.Schemes.Count > 0)
+{
+    <form method="post" asp-page="/Account/Login" asp-page-handler="External" asp-route-returnUrl="@Model.ReturnUrl" class="acc-external">
+        @foreach (var s in Model.Schemes)
+        {
+            <button type="submit" name="provider" value="@s.Name" class="adm-btn adm-btn-ghost acc-provider">
+                Continue with @(s.DisplayName ?? s.Name)
+            </button>
+        }
+    </form>
+}

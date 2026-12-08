@@ -1,0 +1,45 @@
+# Local development: app + Postgres.
+#   docker compose up --build
+# Then open http://localhost:8080/admin, sign in with the bootstrap admin below,
+# create a page with the address "me", and visit http://localhost:8080/me.
+name: mildly-impressive
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: mildlyimpressive
+      POSTGRES_PASSWORD: mildlyimpressive-dev-password
+      POSTGRES_DB: mildlyimpressive
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mildlyimpressive -d mildlyimpressive"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    image: mildly-impressive:dev
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      ConnectionStrings__Default: "Host=db;Database=mildlyimpressive;Username=mildlyimpressive;Password=mildlyimpressive-dev-password;GssEncryptionMode=Disable"
+      Database__MigrateOnStartup: "true"
+      App__TrustAllProxies: "false"
+      Auth__BootstrapAdminEmail: "${BOOTSTRAP_ADMIN_EMAIL:-admin@example.com}"
+      Auth__BootstrapAdminPassword: "${BOOTSTRAP_ADMIN_PASSWORD:-change-me-please}"
+      Auth__AllowRegistration: "false"
+      # Optional SSO, see README:
+      # Auth__Google__ClientId / Auth__Google__ClientSecret
+      # Auth__Microsoft__ClientId / Auth__Microsoft__ClientSecret / Auth__Microsoft__TenantId
+    volumes:
+      - media:/data/media
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  media:

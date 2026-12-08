@@ -1,0 +1,27 @@
+# Everything (pages at /{slug}, the admin UI at /admin, sign-in at /account) is served on one host.
+# Assumes ingress-nginx and a cert-manager ClusterIssuer; adjust for your cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mildly-impressive
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    # Room for 5 MB image uploads.
+    nginx.ingress.kubernetes.io/proxy-body-size: 8m
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: links.example.com # CHANGE
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mildly-impressive
+                port:
+                  name: http
+  tls:
+    - secretName: mildly-impressive-tls
+      hosts:
+        - links.example.com # CHANGE

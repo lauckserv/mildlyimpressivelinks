@@ -1,0 +1,9 @@
+@page
+@model ExternalLoginModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+
+<h1>Couldn't sign you in</h1>
+<div class="adm-alert adm-alert-error">@Model.ErrorMessage</div>
+<p><a class="adm-btn adm-btn-ghost" asp-page="./Login">Back to sign in</a></p>

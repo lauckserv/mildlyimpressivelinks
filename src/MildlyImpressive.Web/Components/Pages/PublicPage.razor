@@ -1,0 +1,49 @@
+@page "/{Slug}"
+@attribute [PublicPage]
+@layout PublicLayout
+@inject PageService Pages
+@inject MetricsRecorder Metrics
+@inject NavigationManager Nav
+
+@if (page is null)
+{
+    <PageTitle>Not found</PageTitle>
+    <div class="lp-message">
+        <h1>Not available</h1>
+        <p>This page isn't available right now.</p>
+        <p><a href="/">Mildly Impressive Links</a></p>
+    </div>
+}
+else
+{
+    <LinkPageView Page="page" Now="now" BaseUrl="@($"{HttpContext.Request.Scheme}://{HttpContext.Request.Host}")" />
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = "";
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    private Page? page;
+    private DateTimeOffset now = DateTimeOffset.UtcNow;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var slug = Slugs.Normalize(Slug);
+        if (slug is not null && slug != Slug)
+        {
+            // One canonical address per page: /Justin → /justin.
+            Nav.NavigateTo("/" + slug);
+            return;
+        }
+
+        page = slug is null ? null : await Pages.GetPublicBySlugAsync(slug, HttpContext.RequestAborted);
+        if (page is null)
+        {
+            HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        HttpContext.Response.Headers.CacheControl = "no-cache";
+        await Metrics.RecordViewAsync(HttpContext, page.Id);
+    }
+}

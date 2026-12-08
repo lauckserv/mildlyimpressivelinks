@@ -1,0 +1,75 @@
+@page "/admin"
+@attribute [Authorize]
+@inject PageAccess Access
+@inject MetricsQueryService MetricsQuery
+@inject NavigationManager Nav
+@inject Microsoft.Extensions.Options.IOptionsMonitor<MildlyImpressive.Web.Options.AppOptions> AppOptions
+
+<PageTitle>Pages · Mildly Impressive Links</PageTitle>
+
+<div class="adm-head">
+    <h1>Pages</h1>
+    @if (canCreate)
+    {
+        <a class="adm-btn adm-btn-primary" href="/admin/pages/new">New page</a>
+    }
+</div>
+
+@if (pages.Count == 0)
+{
+    <div class="adm-card adm-empty">
+        <p>You don't manage any pages yet.</p>
+        @if (canCreate)
+        {
+            <p><a class="adm-btn adm-btn-primary" href="/admin/pages/new">Create your first page</a></p>
+        }
+        else
+        {
+            <p class="adm-muted">Ask a page owner to invite you.</p>
+        }
+    </div>
+}
+else
+{
+    <div class="adm-grid">
+        @foreach (var p in pages)
+        {
+            var s = stats.GetValueOrDefault(p.Id);
+            <div class="adm-card adm-page-card">
+                <div class="adm-page-card-head">
+                    <a class="adm-page-name" href="/admin/pages/@p.Id">@p.Name</a>
+                    @if (!p.IsPublished)
+                    {
+                        <span class="adm-badge">Unpublished</span>
+                    }
+                    <span class="adm-badge adm-badge-soft">@(p.Access == PageAccessLevel.Owner ? "Owner" : "Editor")</span>
+                </div>
+                <a class="adm-muted adm-host" href="/@p.Slug" target="_blank" rel="noopener">/@p.Slug ↗</a>
+                <div class="adm-stats-mini">
+                    <div><b>@(s?.Views ?? 0)</b><span>views (7d)</span></div>
+                    <div><b>@(s?.Clicks ?? 0)</b><span>clicks (7d)</span></div>
+                </div>
+                <div class="adm-page-card-actions">
+                    <a class="adm-btn adm-btn-ghost adm-btn-sm" href="/admin/pages/@p.Id">Edit</a>
+                    <a class="adm-btn adm-btn-ghost adm-btn-sm" href="/admin/pages/@p.Id/analytics">Analytics</a>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private List<PageSummary> pages = [];
+    private Dictionary<Guid, PageQuickStats> stats = [];
+    private bool canCreate;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState).User;
+        pages = await Access.ListPagesAsync(user);
+        stats = await MetricsQuery.GetQuickStatsAsync(pages.Select(p => p.Id).ToList(), 7);
+        canCreate = AppOptions.CurrentValue.AllowUsersToCreatePages || await Access.IsSiteAdminAsync(user);
+    }
+}

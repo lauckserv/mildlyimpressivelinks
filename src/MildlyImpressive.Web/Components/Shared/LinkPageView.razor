@@ -1,0 +1,166 @@
+@inject SocialIcons Icons
+@{
+    var t = Page.Theme;
+    var bgUrl = t.BackgroundType == BackgroundType.Image && t.BackgroundImageMediaId is not null
+        ? MediaStore.Url(t.BackgroundImageMediaId) : null;
+    var fontsUrl = FontCatalog.GoogleFontsUrl(t.HeadingFont, t.BodyFont);
+    var rootStyle = ThemeCss.RootDeclarations(t, bgUrl);
+    var collections = Page.Collections
+        .Where(c => c.IsVisible)
+        .Select(c => (Collection: c, Links: c.Links.Where(l => Preview ? l.IsEnabled : l.IsLive(Now)).ToList()))
+        .Where(x => x.Links.Count > 0 || !string.IsNullOrWhiteSpace(x.Collection.Description))
+        .ToList();
+}
+
+@if (!Preview)
+{
+    <PageTitle>@(Page.MetaTitle ?? Page.Title)</PageTitle>
+    <HeadContent>
+        @if (!string.IsNullOrWhiteSpace(Page.MetaDescription ?? Page.Bio))
+        {
+            <meta name="description" content="@(Page.MetaDescription ?? Page.Bio)" />
+            <meta property="og:description" content="@(Page.MetaDescription ?? Page.Bio)" />
+        }
+        <meta property="og:title" content="@(Page.MetaTitle ?? Page.Title)" />
+        <meta property="og:type" content="profile" />
+        @if ((Page.OgImageMediaId ?? Page.AvatarMediaId) is { } og)
+        {
+            <meta property="og:image" content="@(BaseUrl + MediaStore.Url(og))" />
+        }
+        <meta name="twitter:card" content="summary" />
+        <meta name="theme-color" content="@ThemeCss.Color(t.BackgroundType == BackgroundType.Gradient ? t.GradientFrom : t.BackgroundColor, "#ffffff")" />
+        @if (Page.FaviconMediaId is { } fav)
+        {
+            <link rel="icon" href="@MediaStore.Url(fav)" />
+        }
+        @if (fontsUrl is not null)
+        {
+            <link rel="preconnect" href="https://fonts.googleapis.com" />
+            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+            <link rel="stylesheet" href="@fontsUrl" />
+        }
+        @if (!string.IsNullOrWhiteSpace(t.CustomCss))
+        {
+            <style>@((MarkupString)ThemeCss.SanitizeCustomCss(t.CustomCss))</style>
+        }
+    </HeadContent>
+}
+else if (fontsUrl is not null)
+{
+    <link rel="stylesheet" href="@fontsUrl" />
+}
+
+<div class="lp-root @ThemeCss.ButtonClass(t) @(t.TextAlign == TextAlignment.Left ? "lp-left" : "") @(Preview ? "lp-preview" : "")" style="@rootStyle">
+    <div class="lp-bg" aria-hidden="true"></div>
+    <div class="lp-overlay" aria-hidden="true"></div>
+
+    @if (Page.HeaderMediaId is { } header)
+    {
+        <div class="lp-header @(t.HeaderFullWidth ? "lp-header-full" : "")">
+            <img src="@MediaStore.Url(header)" alt="" />
+        </div>
+    }
+
+    <main class="lp-container @(Page.HeaderMediaId is not null ? "lp-has-header" : "")">
+        @if (Page.AvatarMediaId is { } avatar)
+        {
+            <img class="lp-avatar" src="@MediaStore.Url(avatar)" alt="@Page.Title" />
+        }
+
+        <h1 class="lp-title">@Page.Title</h1>
+        @if (!string.IsNullOrWhiteSpace(Page.Bio))
+        {
+            <p class="lp-bio">@Page.Bio</p>
+        }
+
+        @if (t.SocialPlacement == SocialPlacement.Top)
+        {
+            @SocialRow(t)
+        }
+
+        @foreach (var (c, links) in collections)
+        {
+            <section class="lp-collection">
+                @if (c.IsCollapsible)
+                {
+                    <details class="lp-details" open>
+                        <summary><h2 class="lp-collection-title">@c.Title</h2></summary>
+                        @CollectionBody(c, links)
+                    </details>
+                }
+                else
+                {
+                    <h2 class="lp-collection-title">@c.Title</h2>
+                    @CollectionBody(c, links)
+                }
+            </section>
+        }
+
+        @if (t.SocialPlacement == SocialPlacement.Bottom)
+        {
+            @SocialRow(t)
+        }
+
+        @if (t.ShowBranding)
+        {
+            <footer class="lp-footer">© @Now.Year @Page.Title</footer>
+        }
+    </main>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Page Page { get; set; } = default!;
+
+    /// <summary>Preview mode (inside the editor): links point straight at their targets and no tracking is involved.</summary>
+    [Parameter] public bool Preview { get; set; }
+
+    [Parameter] public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>Scheme + host of the public page, used for absolute URLs in share metadata.</summary>
+    [Parameter] public string? BaseUrl { get; set; }
+
+    private string Href(Guid id, string url) => Preview ? url : $"/go/{id:N}";
+
+    private RenderFragment CollectionBody(LinkCollection c, List<Link> links) => __builder =>
+    {
+        if (!string.IsNullOrWhiteSpace(c.Description))
+        {
+            <p class="lp-collection-desc">@c.Description</p>
+        }
+        <ul class="lp-links">
+            @foreach (var l in links)
+            {
+                <li>
+                    <a class="lp-btn" href="@Href(l.Id, l.Url)" target="@(Preview ? "_blank" : null)" rel="noopener">
+                        @if (l.ThumbnailMediaId is { } thumb)
+                        {
+                            <img class="lp-thumb" src="@MediaStore.Url(thumb)" alt="" />
+                        }
+                        <span class="lp-btn-text">
+                            <span class="lp-btn-title">@l.Title</span>
+                            @if (!string.IsNullOrWhiteSpace(l.Subtitle))
+                            {
+                                <span class="lp-btn-sub">@l.Subtitle</span>
+                            }
+                        </span>
+                    </a>
+                </li>
+            }
+        </ul>
+    };
+
+    private RenderFragment SocialRow(PageTheme t) => __builder =>
+    {
+        if (Page.SocialLinks.Count == 0) return;
+        <nav class="lp-socials" aria-label="Social media">
+            @foreach (var s in Page.SocialLinks)
+            {
+                var info = SocialPlatforms.Get(s.Platform);
+                var color = t.SocialColorMode == SocialColorMode.Brand ? $"--lp-social-color:{info.BrandColor};" : "";
+                <a class="lp-social" href="@Href(s.Id, s.Url)" target="@(Preview ? "_blank" : null)" rel="noopener me" aria-label="@info.DisplayName" title="@info.DisplayName">
+                    <span class="lp-icon" style="--icon:url('@Icons.Url(s.Platform)');@color"></span>
+                </a>
+            }
+        </nav>
+    };
+}

@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+.build/
+.git/
+.vs/
+.vscode/
+.idea/
+tests/
+deploy/
+*.md
+!src/**/*.md
+docker-compose*.yml
